@@ -3,6 +3,7 @@ import time
 from engine.db import db_get
 
 
+
 def get_airport(code: str) -> dict:
     results = db_get("airports", params={"code": f"eq.{code}", "select": "code,lat,lon,name,country"})
     if not results:
@@ -41,7 +42,13 @@ class Flight:
         return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1-a))
 
     def _estimate_duration(self):
+        # seconds
+        TAXI_OUT = 10 * 60
+        TAXI_IN = 10 * 60
+        CLIMB = 5 * 60
+        DESCENT = 5 * 60
         speed = 434.488  # knots
-        climb_pen = 10   # min 10
-        tax_time = 20    # min 20
-        return (((self.distance / speed) * 60) + climb_pen + tax_time) * 60  # sec
+        self.taxi_out = TAXI_OUT
+        self.taxi_in = TAXI_IN
+        cruise = (self.distance / speed) * 3600  # sec
+        return self.taxi_out + CLIMB + cruise + DESCENT + self.taxi_in
