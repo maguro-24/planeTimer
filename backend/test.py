@@ -1,5 +1,5 @@
 from engine.flight import Flight
-from engine.simulation import get_position
+from engine.simulation import get_position, get_phase
 from engine.weather import get_weather
 from engine.db import db_post, db_get, db_rpc
 from datetime import datetime, timezone
@@ -52,34 +52,39 @@ print("=== Live Position + Weather ===")
 last_weather_check = 0
 current_weather = None
 
-while True:
-    now = time.time()
+SPEED = 120  # 1 real second = 2 simulated minutes (MSP→PRO takes ~2 min to run)
 
-    # Reload flight from DB each loop to simulate real API behavior
-    row = db_get("flights", params={"id": f"eq.{flight_id}", "select": "*"})[0]
-    start_time = datetime.fromisoformat(row["start_time"]).timestamp()
-    flight.start_time = start_time
+print("=== Live Position + Weather ===")
+last_weather_check = 0
+current_weather = None
+real_start = time.time()
+last_phase = None
+
+while True:
+    real_now = time.time()
+    now = flight.start_time + (real_now - real_start) * SPEED  # simulated clock
 
     lat, lon, progress = get_position(flight, now)
+    phase, phase_progress = get_phase(flight, now - flight.start_time)
 
-    # Only fetch weather every 30 seconds
-    if current_weather is None or (now - last_weather_check) >= 30:
+    # Weather throttle uses the real clock so we don't hammer Open-Meteo
+    if current_weather is None or (real_now - last_weather_check) >= 30:
         current_weather = get_weather(lat, lon)
-        last_weather_check = now
-        print(f"  [weather updated]")
+        last_weather_check = real_now
+        print("  [weather updated]")
         print_weather(current_weather)
 
-    print(f"Lat: {lat:.4f}, Lon: {lon:.4f}, Progress: {progress:.2%}")
+    if phase != last_phase:
+        print(f"\n--- phase: {phase} ---")
+        last_phase = phase
 
-    if progress >= 1.0:
-        print()
-        print("=== Flight Complete ===")
-        print("Weather at destination:")
-        final_weather = get_weather(flight.end_lat, flight.end_lon)
-        print_weather(final_weather)
+    print(f"{phase:9s} {phase_progress:5.0%} | Lat: {lat:.4f}, Lon: {lon:.4f}, Progress: {progress:.2%}")
+
+    if phase == "arrived":
+        print("\n=== Flight Complete ===")
         break
 
-    time.sleep(2)
+    time.sleep(0.5)
 
 # Update user stats only after flight completes
 db_rpc("increment_user_stats", {
