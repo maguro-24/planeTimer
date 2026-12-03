@@ -137,6 +137,8 @@ export interface PositionResponse {
   lat: number;
   lon: number;
   progress: number;
+  phase: "taxi_out" | "climb" | "cruise" | "descent" | "taxi_in" | "arrived";
+  phase_progress: number;
 }
 
 export async function getPosition(flightId: number): Promise<PositionResponse> {

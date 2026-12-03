@@ -31,6 +31,8 @@ class PositionResponse(BaseModel):
     lat: float
     lon: float
     progress: float
+    phase: str
+    phase_progress: float
 
 
 class WeatherResponse(BaseModel):
