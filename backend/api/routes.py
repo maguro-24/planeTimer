@@ -1,9 +1,10 @@
 from fastapi import APIRouter, HTTPException, Depends
 from datetime import datetime, timezone
 import time
+from engine.simulation import get_position, get_phase
 
 from engine.flight import Flight
-from engine.simulation import get_position
+from engine.simulation import get_position, get_phase
 from engine.weather import get_weather
 from engine.db import db_get, db_post, db_rpc
 from api.auth import get_user_id
@@ -70,8 +71,13 @@ def create_flight(data: FlightCreate, user_id: str = Depends(get_user_id)):
 @router.get("/flight/{flight_id}/position", response_model=PositionResponse)
 def get_flight_position(flight_id: int, user_id: str = Depends(get_user_id)):
     flight = _load_flight(flight_id, user_id)
-    lat, lon, progress = get_position(flight, time.time())
-    return PositionResponse(lat=lat, lon=lon, progress=progress)
+    now = time.time()
+    lat, lon, progress = get_position(flight, now)
+    phase, phase_progress = get_phase(flight, now - flight.start_time)
+    return PositionResponse(
+        lat=lat, lon=lon, progress=progress,
+        phase=phase, phase_progress=phase_progress,
+    )
 
 
 @router.get("/flight/{flight_id}/weather", response_model=WeatherResponse)
