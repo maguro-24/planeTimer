@@ -3,6 +3,13 @@
 // Ported from the standalone preview. Needs: npm i three@0.128.0 @types/three@0.128.0
 // (pinned to r128 so lighting and shading match the preview exactly)
 import * as THREE from "three";
+import type { GroundWeather } from "./weather";
+
+// Works with old and new three.js. Newer versions (r152+) convert colours and use physical light units by default,
+// so switch that off to get the same look as the preview, and scale lights by pi from r155 on.
+const REV = parseInt(THREE.REVISION, 10);
+if (THREE.ColorManagement) THREE.ColorManagement.enabled = false;
+const LIGHT_K = REV >= 155 ? Math.PI : 1;
 
 const D=Math.PI/180,sm=u=>u*u*(3-2*u),lp=(a,b,u)=>a+(b-a)*u,cl=(v,a,b)=>Math.max(a,Math.min(b,v));
 let sd=7;const rnd=()=>(sd=sd*16807%2147483647)/2147483647;
@@ -62,7 +69,7 @@ function tex(s,w,h,bg,fg,fs){const k=.4,c=document.createElement('canvas');c.wid
 function ribbon(pts,w,c,y){const v=[],ix=[];pts.forEach((p,i)=>{const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)];let tx=b[0]-a[0],tz=b[1]-a[1];const l=Math.hypot(tx,tz)||1;tx/=l;tz/=l;
  v.push(p[0]-tz*w/2,y,p[1]+tx*w/2,p[0]+tz*w/2,y,p[1]-tx*w/2);if(i)ix.push(2*i-2,2*i-1,2*i,2*i-1,2*i+1,2*i)});
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));g.setIndex(ix);g.computeVertexNormals();
- return new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:c,side:THREE.DoubleSide}))}
+ const rm=new THREE.MeshLambertMaterial({color:c,side:THREE.DoubleSide});rm.userData.nosnow=1;return new THREE.Mesh(g,rm)}
 
 // Swept, tapered wing (also used for the tailplane): root at x=0, tip at x=span
 function wingGeo(span,chord,sweep,taper,dih,th){const g=new THREE.BoxGeometry(span,th,chord);g.translate(span/2,0,0);const p=g.attributes.position;for(let i=0;i<p.count;i++){const u=p.getX(i)/span;p.setZ(i,p.getZ(i)*(1-taper*u)+sweep*u);p.setY(i,p.getY(i)*(1-.5*u)+dih*u)}g.computeVertexNormals();return g}
@@ -152,11 +159,32 @@ function build(P,S,sg){sd=7;const G=new THREE.Group(),seg=id=>sg.find(s=>s.id===
   for(let i=0;i<N;i++){const x=-3600+rnd()*1300,z=-2500+rnd()*3300,w=30+rnd()*40,h=20+Math.pow(rnd(),2.2)*120;d.position.set(x,hf(x,z)+h/2,z);d.scale.set(w,h,30+rnd()*40);d.updateMatrix();im.setMatrixAt(i,d.matrix);c.setHSL(.58,.1+rnd()*.1,.5+rnd()*.25);im.setColorAt(i,c)}G.add(im)}
  return{G,mv,glass}}
 
+// ---- weather: snow cover, wet ground, lightning, falling rain and snow ----
+const UW={value:new THREE.Vector3()}; // x snow cover, y wetness, z lightning flash
+const flashAt=t=>{const sl=Math.floor(t/7),h=Math.abs(Math.sin(sl*91.7)*437.58)%1;if(h<.45)return 0;const ph=t-sl*7-h*5;return ph<0||ph>1.4?0:ph<.08?1:ph<.15?.15:ph<.24?.85:Math.exp(-(ph-.24)*6)};
+function makePrecip(scene){const N=1800,B=56,off=new Float32Array(N*3).map(()=>Math.random()*B),pl=new Float32Array(N*6),pp=new Float32Array(N*3);
+ const gl=new THREE.BufferGeometry(),gp=new THREE.BufferGeometry();gl.setAttribute('position',new THREE.BufferAttribute(pl,3));gp.setAttribute('position',new THREE.BufferAttribute(pp,3));
+ const lm=new THREE.LineBasicMaterial({color:0xcfe0f2,transparent:true,opacity:.5,fog:false,depthWrite:false}),pm=new THREE.PointsMaterial({color:0xffffff,size:2.5,sizeAttenuation:false,transparent:true,opacity:.9,fog:false,depthWrite:false});
+ const lines=new THREE.LineSegments(gl,lm),pts=new THREE.Points(gp,pm);lines.frustumCulled=pts.frustumCulled=false;lines.visible=pts.visible=false;scene.add(lines,pts);
+ let kind='none',amt=0;
+ return{set(k,a){kind=k;amt=a;lines.visible=k=='rain'&&a>.01;pts.visible=k=='snow'&&a>.01},
+  // dt seconds, c plane position, v plane velocity, d camera heading (x,z), alt metres. Particles drift past the plane, so rain streaks lean back at speed.
+  update(dt,c,v,d,alt){if(!lines.visible&&!pts.visible)return;
+   const rain=kind=='rain',rx=-v[0],ry=(rain?-11:-1.8)-v[1],rz=-v[2],n=Math.floor(N*cl(amt,0,1)*cl(1-(alt-700)/700,0,1)),cx=c.x+d[0]*26,cy=c.y,cz=c.z+d[1]*26,L=.05;
+   for(let i=0;i<n;i++){const k=i*3,x=((off[k]+rx*dt)%B+B)%B,y=((off[k+1]+ry*dt)%B+B)%B,z=((off[k+2]+rz*dt)%B+B)%B;off[k]=x;off[k+1]=y;off[k+2]=z;
+    const wx=cx+x-B/2,wy=cy+y-B/2,wz=cz+z-B/2;
+    if(rain){const j=i*6;pl[j]=wx;pl[j+1]=wy;pl[j+2]=wz;pl[j+3]=wx-rx*L;pl[j+4]=wy-ry*L;pl[j+5]=wz-rz*L}else{pp[k]=wx;pp[k+1]=wy;pp[k+2]=wz}}
+   const g=rain?gl:gp;g.setDrawRange(0,rain?n*2:n);g.attributes.position.needsUpdate=true},
+  dispose(){scene.remove(lines,pts);gl.dispose();gp.dispose();lm.dispose();pm.dispose()}}}
 // PS2 look: snap vertices to the low-res pixel grid, then posterize with an ordered dither
 const U={value:new THREE.Vector2(320,180)};
-function ps2(m){if(m.userData.p)return;m.userData.p=1;m.onBeforeCompile=s=>{s.uniforms.uR=U;
+function ps2(m){if(m.userData.p)return;m.userData.p=1;
+ const hx=m.color?m.color.getHex():0;m.userData.sk=!m.userData.nosnow&&hx!==0x3a3d42&&hx!==0x5d6066; // runway and apron stay cleared of snow
+ m.onBeforeCompile=s=>{s.uniforms.uR=U;s.uniforms.uW=UW;
  s.vertexShader='uniform vec2 uR;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n if(gl_Position.w>.5)gl_Position.xy=floor(gl_Position.xy/gl_Position.w*uR+.5)/uR*gl_Position.w;');
- s.fragmentShader=s.fragmentShader.replace('#include <dithering_fragment>','#include <dithering_fragment>\n float bd=mod(floor(gl_FragCoord.x)+2.*floor(gl_FragCoord.y),4.)/4.-.4; gl_FragColor.rgb=floor(gl_FragColor.rgb*40.+bd*.5+.5)/40.;')}}
+ let wx='';if(!m.isMeshBasicMaterial)wx+=' gl_FragColor.rgb*=1.-.28*uW.y;';
+ if(m.userData.sk&&s.fragmentShader.includes('normal_fragment_begin'))wx+=' {float up=dot(normalize(normal),normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz));float snow=smoothstep(.55,.85,up)*uW.x*.92;gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.72,.76,.82),snow);}';
+ s.fragmentShader='uniform vec3 uW;\n'+s.fragmentShader.replace('#include <fog_fragment>',wx+'\n#include <fog_fragment>').replace('#include <dithering_fragment>','#include <dithering_fragment>\n gl_FragColor.rgb+=uW.z; float bd=mod(floor(gl_FragCoord.x)+2.*floor(gl_FragCoord.y),4.)/4.-.4; gl_FragColor.rgb=floor(gl_FragColor.rgb*40.+bd*.5+.5)/40.;')}}
 [glass,lampM,ambM,blueM].forEach(ps2);
 
 /** Altitude (m) -> how visible the airport ground is. Gone by 1500 m, hidden behind the cloud layer. */
@@ -171,6 +199,8 @@ export type SceneKind = "takeoff" | "landing";
 export interface GroundScene {
   kind: SceneKind | null;
   load(kind: SceneKind): void;
+  /** rain, snow, fog distance, snow cover and wet ground; lightning when storm is set */
+  setWeather(w: GroundWeather): void;
   /** haze and light colours are 0-255 RGB triples, bright is 0..1 */
   setLook(haze: number[], lit: number[], bright: number): void;
   resize(cssW: number, cssH: number, pixelSize: number): void;
@@ -182,6 +212,7 @@ export interface GroundScene {
 export function createGroundScene(canvas: HTMLCanvasElement): GroundScene {
   const R = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true });
   R.setClearColor(0, 0);
+  if ('outputColorSpace' in R) R.outputColorSpace = THREE.LinearSRGBColorSpace;
   R.setPixelRatio(1);
   const scene = new THREE.Scene();
   const cam = new THREE.PerspectiveCamera(60, 1, 1, 70000);
@@ -189,11 +220,11 @@ export function createGroundScene(canvas: HTMLCanvasElement): GroundScene {
   ac.rotation.order = "YXZ";
   cam.rotation.order = "YXZ";
   cam.rotation.set(-0.04, 1.38, 0); // window looks out the left side, nearly level so the horizon sits at mid-screen
-  cam.position.set(-1.6, 0, -6);
+  cam.position.set(-1.6, 1.5, -6);
   ac.add(cam);
   scene.add(ac);
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x556655, 0.75);
-  const sun = new THREE.DirectionalLight(0xffffff, 1);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x556655, 0.75 * LIGHT_K);
+  const sun = new THREE.DirectionalLight(0xffffff, LIGHT_K);
   sun.position.set(0.6, 0.7, 0.4);
   scene.add(hemi, sun);
   scene.fog = new THREE.Fog(0xb4d8f5, 500, 4200);
@@ -201,6 +232,9 @@ export function createGroundScene(canvas: HTMLCanvasElement): GroundScene {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(100000, 100000).rotateX(-Math.PI / 2), mat(0x4f7d3c));
   ps2(floor.material);
   scene.add(floor);
+  const pr = makePrecip(scene);
+  let wx = { storm: false };
+  let lastT = -1, lx = 0, la = 0, lz = 0;
 
   let W = null, S = null, T = 0, kind = null;
 
@@ -213,6 +247,7 @@ export function createGroundScene(canvas: HTMLCanvasElement): GroundScene {
 
   function load(k) {
     disposeWorld();
+    lastT = -1;
     const b = bake(PRE[k]);
     S = b.S; T = b.T;
     W = build(PRE[k], S, b.sg);
@@ -230,13 +265,21 @@ export function createGroundScene(canvas: HTMLCanvasElement): GroundScene {
   return {
     get kind() { return kind; },
     load,
+    setWeather(w) {
+      wx = w;
+      scene.fog.far = w.fogFar;
+      scene.fog.near = Math.min(500, w.fogFar * 0.12);
+      UW.value.x = w.snowCover;
+      UW.value.y = w.wet;
+      pr.set(w.precip, w.intensity);
+    },
     setLook(haze, lit, bright) {
       scene.fog.color.setRGB(haze[0] / 255, haze[1] / 255, haze[2] / 255);
       const c = new THREE.Color(lit[0] / 255, lit[1] / 255, lit[2] / 255);
       hemi.color.copy(c);
       sun.color.copy(c);
-      hemi.intensity = 0.25 + 0.55 * bright;
-      sun.intensity = 0.12 + 0.9 * bright;
+      hemi.intensity = (0.25 + 0.55 * bright) * LIGHT_K;
+      sun.intensity = (0.12 + 0.9 * bright) * LIGHT_K;
       glass.color.setHex(bright < 0.3 ? 0xffd98a : 0x7aa7c7);
     },
     resize(w, h, px) {
@@ -250,11 +293,15 @@ export function createGroundScene(canvas: HTMLCanvasElement): GroundScene {
     render(t) {
       if (!W) return 0;
       const q = pose(t);
+      const dw = cl(t - lastT, 0, 0.25);
+      if (lastT >= 0 && dw > 0) pr.update(dw, { x: q.x, y: 3.4 + q.alt, z: q.z }, [(q.x - lx) / dw, (q.alt - la) / dw, (q.z - lz) / dw], [-Math.sin(q.yaw + 1.38), -Math.cos(q.yaw + 1.38)], q.alt);
+      lastT = t; lx = q.x; la = q.alt; lz = q.z;
+      UW.value.z = wx.storm ? flashAt(t) * 0.4 : 0;
       const sh = q.alt < 0.5 && q.v > 1 ? Math.min(q.v / 10, 1) * (q.v > 30 ? 2 : 1) : 0;
       ac.position.set(q.x, 3.4 + q.alt + Math.sin(t * 29) * 0.01 * sh, q.z);
       const cj = cloudAlpha(q.alt); // turbulence while inside the cloud layer
       ac.rotation.set(q.pitch * D + Math.sin(t * 13) * 0.0012 * sh + Math.sin(t * 7.3) * 0.006 * cj, q.yaw, q.roll * D + Math.sin(t * 37) * 0.0018 * sh + (Math.sin(t * 5.1) * 0.012 + Math.sin(t * 17) * 0.004) * cj);
-      floor.position.set(q.x, -3, q.z);
+      floor.position.set(q.x, -30, q.z);
       for (const m of W.mv) m.g.position.z = m.lo + (((m.z0 + m.dr * m.sp * t) % m.rg) + m.rg) % m.rg;
       R.render(scene, cam);
       return q.alt;
@@ -262,6 +309,8 @@ export function createGroundScene(canvas: HTMLCanvasElement): GroundScene {
     dispose() {
       disposeWorld();
       floor.geometry.dispose();
+      pr.dispose();
+      UW.value.set(0, 0, 0);
       R.dispose();
     },
   };

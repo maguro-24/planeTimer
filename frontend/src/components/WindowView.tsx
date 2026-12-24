@@ -6,6 +6,7 @@ import GroundView from "./GroundView";
 import CloudPass from "./CloudPass";
 import { groundAlpha, cloudAlpha } from "../ground/groundScene";
 import Wing from "./Wing";
+import { groundWeather, tintPalette } from "../ground/weather";
 
 interface Props {
   weather: WeatherResponse | null;
@@ -22,7 +23,18 @@ const HORIZON = 0.5; // horizon height on screen, 0 = top, 1 = bottom
 export default function WindowView({ weather, position, duration, visible }: Props) {
   // Round to half a degree so the cloud canvas isn't redrawn for tiny changes.
   const elevation = weather ? Math.round(weather.sun_factor * 90 * 2) / 2 : null;
-  const palette = useMemo(() => (elevation === null ? null : skyPalette(elevation)), [elevation]);
+  const basePalette = useMemo(() => (elevation === null ? null : skyPalette(elevation)), [elevation]);
+  // Weather greys the sky and drives the rain, snow and fog on the ground.
+  const cond = weather?.condition;
+  const cloud = weather?.cloud_cover;
+  const temp = weather?.temperature;
+  // Dev only: open the app with ?wx=heavy_rain (or snow, thunderstorm, fog, ...) to force a weather type.
+  const forced = import.meta.env.DEV ? new URLSearchParams(window.location.search).get("wx") : null;
+  const gw = useMemo(() => {
+    if (forced) return groundWeather({ condition: forced, cloud_cover: 90, temperature: forced.includes("snow") ? -5 : 10 });
+    return groundWeather(cond === undefined ? null : { condition: cond, cloud_cover: cloud ?? 0, temperature: temp ?? 15 });
+  }, [forced, cond, cloud, temp]);
+  const palette = useMemo(() => (basePalette ? tintPalette(basePalette, gw) : null), [basePalette, gw]);
   const [alt, setAlt] = useState(0); // aircraft altitude from the ground scene; huge while cruising
   const ga = groundAlpha(alt);
 
@@ -59,6 +71,7 @@ export default function WindowView({ weather, position, duration, visible }: Pro
             position={position}
             duration={duration}
             palette={palette}
+            weather={gw}
             active={visible}
             onAltitude={setAlt}
           />

@@ -3,11 +3,13 @@ import type { PositionResponse } from "../api/client";
 import type { Palette } from "./sky";
 import { createGroundScene, groundAlpha, SCENE_SECONDS } from "../ground/groundScene";
 import type { GroundScene } from "../ground/groundScene";
+import type { GroundWeather } from "../ground/weather";
 
 interface Props {
   position: PositionResponse | null;
   duration: number; // total flight seconds (ActiveFlight.duration)
   palette: Palette | null;
+  weather: GroundWeather;
   active: boolean; // false while the map is showing, so we stop rendering
   onAltitude?: (alt: number) => void; // metres; a huge value while cruising (no ground scene)
 }
@@ -17,7 +19,7 @@ const CRUISE = 1e9;
 
 // The ground only exists near the airports: the first 15 minutes (taxi_out 10 + climb 5) and the last
 // 15 (descent 5 + taxi_in 10), matching the backend phases. It fades out as the aircraft reaches the cloud layer.
-export default function GroundView({ position, duration, palette, active, onAltitude }: Props) {
+export default function GroundView({ position, duration, palette, weather, active, onAltitude }: Props) {
   const cvRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<GroundScene | null>(null);
   const anchor = useRef<{ e: number; w: number } | null>(null); // flight seconds at a wall-clock moment
@@ -43,6 +45,11 @@ export default function GroundView({ position, duration, palette, active, onAlti
   useEffect(() => {
     if (palette) sceneRef.current?.setLook(palette.bottom, palette.lit, palette.bright);
   }, [palette]);
+
+  // Rain, snow, fog distance, snow cover.
+  useEffect(() => {
+    sceneRef.current?.setWeather(weather);
+  }, [weather]);
 
   // The position poll arrives every 5 s; between polls we run our own clock so motion stays smooth.
   useEffect(() => {
