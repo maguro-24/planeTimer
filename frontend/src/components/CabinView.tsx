@@ -42,7 +42,7 @@ export default function CabinView({ flight, onFlightComplete }: Props) {
   return (
     <div className="relative w-full h-full">
       <IFEScreen flight={flight} position={position} />
-      <WindowView weather={weather} visible={view === "window"} />
+      <WindowView weather={weather} position={position} duration={flight.duration} visible={view === "window"} />
       <ViewButton view={view} onChange={setView} />
 
       {error && (
