@@ -1,4 +1,4 @@
-import wingUrl from "/home/vinn/projects/planeTimer/frontend/src/assets/Faceted Blue-Tipped Airplane Wing.png";
+import wingUrl from "../assets/Faceted Blue-Tipped Airplane Wing.png";
 import { mix, rgb } from "./sky";
 import type { Palette } from "./sky";
 

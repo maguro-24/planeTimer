@@ -1,112 +1,127 @@
-# ✈️ planeTimer
+# planeTimer
 
-**planeTimer** is a real-time flight simulation web application that lets users create virtual flights between real airports and experience the journey from inside a 3D aircraft cabin.
-
-Using live weather, real-world airport data, and time zone calculations, the application recreates what passengers would see during a flight—from changing daylight and weather conditions to an interactive in-flight entertainment display.
-
----
+A virtual flight web app. Pick a route between real airports and follow the flight in real time, on a live in-flight map or through a window view whose sky follows the sun at the aircraft's position.
 
 ## Features
 
-- ✈️ Create flights between real airports
-- 🌎 Simulate flights in real time
-- 🗺️ Live aircraft position tracking
-- 🌤️ Real-time weather using Open-Meteo
-- 🌅 Dynamic sky based on location and time of day
-- 👤 Secure user authentication
-- 📊 Flight history and personal statistics
-- 💾 PostgreSQL/PostGIS-powered airport database
+- Email and password sign-up and login, with automatic token refresh on a 401
+- Airport autocomplete by city, name or IATA code
+- Two ways to book: search by flight duration (5 suggested destinations) or choose the route
+- Full-screen map (default view) with the route, the plane, time remaining and miles to go
+- Window view with a sky colored by sun elevation, sunrise/sunset glow, a drifting cloud deck and a wing with a flashing tip light
+- One button to switch between map and window
+- Flight phases: taxi out, climb, cruise, descent, taxi in, arrived. The plane stays still on the map while taxiing
+- Exit a flight early, or get an arrival screen when it finishes
+- Stats are counted when a flight is completed, not when it is created
 
----
+## Stack
 
-## Tech Stack
+| Layer | Tools |
+|-------|-------|
+| Backend | FastAPI, Supabase (PostgreSQL + PostGIS, Auth), Open-Meteo, timezonefinder |
+| Frontend | React, TypeScript, Vite, Tailwind CSS, Leaflet (react-leaflet), CARTO tiles, lucide-react |
 
-### Backend
+The window view is built with CSS and 2D canvas.
 
-- FastAPI
-- PostgreSQL (Supabase)
-- PostGIS
-- Open-Meteo API
-- JWT Authentication
+## Project structure
 
-### Frontend *(In Development)*
-
-- React
-- Vite
-- React Three Fiber
-- Three.js
-- Leaflet
-- GSAP
-- Tailwind CSS
-
----
-
-## Project Structure
-
-```text
+```
 planeTimer/
 ├── backend/
 │   ├── api/
+│   │   ├── main.py          # App entry point and CORS
+│   │   ├── auth.py          # JWT verification (Supabase JWKS)
+│   │   ├── auth_routes.py   # Signup, login, refresh
+│   │   ├── routes.py        # Flights and airport search
+│   │   ├── user_routes.py   # User stats
+│   │   └── schemas.py       # Request/response models
 │   ├── engine/
-│   ├── main.py
-│   └── ...
-└── frontend/
+│   │   ├── db.py            # Supabase REST helpers
+│   │   ├── flight.py        # Distance, duration, phase timings
+│   │   ├── simulation.py    # Position and phase
+│   │   └── weather.py       # Weather, sun position, local time
+│   ├── seed_airports.py     # One-time seeding (already run)
+│   ├── test.py              # Sped-up flight simulation script
+│   ├── requirements.txt
+│   └── setup.sh
+└── frontend/src/
+    ├── api/client.ts        # API calls and token storage
+    ├── components/          # Login, flight selector, map, window view
+    ├── hooks/               # useFlight, useWeather
+    ├── assets/              # Wing image
+    └── App.tsx
 ```
 
----
+## Setup
 
-## Getting Started
+### Backend
 
 ```bash
-git clone https://github.com/<your-username>/planeTimer.git
-cd planeTimer/backend
+cd backend
 ./setup.sh
 source venv/bin/activate
 uvicorn api.main:app --reload
 ```
 
-Create a `.env` file:
+Create `backend/.env` (never commit it):
 
-```env
-SUPABASE_URL=your_supabase_url
-SUPABASE_SERVICE_KEY=your_service_key
+```
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_KEY=your-service-role-key
 ```
 
----
+### Frontend
 
-## Current Progress
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-### ✅ Completed
+Create `frontend/.env`:
 
-- User authentication
-- Flight creation
-- Airport search
-- Flight simulation engine
-- Live weather integration
-- User statistics
-- Airport database with PostGIS
-- Interactive IFE map
-- 
-### 🚧 In Progress
+```
+VITE_API_URL=http://localhost:8000
+VITE_CARTO_KEY=your-carto-key
+```
 
-- React frontend
-- 3D aircraft cabin
-- Interactive in-flight entertainment display
-- Dynamic sky rendering
-- Weather particle effects
+## API
 
----
+All endpoints except `/auth/*` need an `Authorization: Bearer <token>` header.
 
-## Planned Features
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/auth/signup` | Create an account |
+| POST | `/auth/login` | Get access and refresh tokens |
+| POST | `/auth/refresh?refresh_token=...` | Refresh the access token |
+| POST | `/flight` | Create a flight. Returns ID, distance (miles), duration (seconds) and both airports' coordinates |
+| GET | `/flight/{id}/position` | `lat`, `lon`, `progress`, `phase`, `phase_progress` |
+| GET | `/flight/{id}/weather` | Weather, sun position and local time at the aircraft |
+| POST | `/flight/{id}/complete` | Mark a finished flight and add it to stats |
+| GET | `/airports/search?from_code=MSP&duration=120` | Destinations closest to a duration (minutes) |
+| GET | `/airports/name?q=minne` | Search airports by name or city |
+| GET | `/user/stats` | Totals and the 10 most recent completed flights |
 
-- Cabin window view with dynamic weather
-- Google OAuth
-- Flight completion tracking
-- Public deployment
-- Mobile-friendly interface
+The frontend polls position every 5 seconds and weather every 60 seconds.
 
----
+## Flight model
 
-## License
+- Distance is the haversine distance between the airports
+- Duration is cruise time plus 10 min taxi out, 5 min climb, 5 min descent and 10 min taxi in
+- Position is interpolated linearly between the airports, from the end of taxi out to the start of taxi in
 
-This project is licensed under the MIT License.
+## Database
+
+Tables: `airports`, `flights` (with a `completed` flag), `user_stats`.
+
+SQL functions: `search_airports_by_duration`, `search_airports_by_name`, `complete_flight`, `increment_user_stats`, and the `handle_new_user` signup trigger.
+
+## Roadmap
+
+- [ ] Weather in the window view: cloud cover, rain, snow, stars
+- [ ] Window-view ground animations: pushback, taxi, takeoff, landing and gate parking (low-poly, PS2 style)
+- [ ] User stats page (the API call already exists)
+- [ ] Google OAuth
+- [ ] Deploy the backend to Render and the frontend to GitHub Pages
+- [ ] Restrict CORS, add rate limiting and re-enable email confirmation
+- [ ] Remove the unused `backend/engine/airports.py`
