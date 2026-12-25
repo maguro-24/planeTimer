@@ -148,9 +148,9 @@ export async function getPosition(flightId: number): Promise<PositionResponse> {
 export interface WeatherResponse {
   is_day: boolean;
   condition: string;
-  temperature: number;
-  cloud_cover: number;
-  weather_code: number;
+  temperature: number | null;
+  cloud_cover: number | null;
+  weather_code: number | null;
   sun_elevation: number;
   sun_factor: number;
   local_hour: number;
