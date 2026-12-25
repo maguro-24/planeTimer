@@ -18,20 +18,35 @@ export interface ActiveFlight {
   toLon: number;
 }
 
+const FLIGHT_KEY = "active_flight";
+
+function loadFlight(): ActiveFlight | null {
+  if (!isLoggedIn()) return null;
+  try {
+    return JSON.parse(localStorage.getItem(FLIGHT_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
-  const [screen, setScreen] = useState<Screen>(isLoggedIn() ? "select" : "login");
-  const [activeFlight, setActiveFlight] = useState<ActiveFlight | null>(null);
+  const [activeFlight, setActiveFlight] = useState<ActiveFlight | null>(loadFlight);
+  const [screen, setScreen] = useState<Screen>(
+    !isLoggedIn() ? "login" : activeFlight ? "cabin" : "select"
+  );
 
   function handleLoggedIn() {
     setScreen("select");
   }
 
   function handleFlightCreated(flight: ActiveFlight) {
+    localStorage.setItem(FLIGHT_KEY, JSON.stringify(flight));
     setActiveFlight(flight);
     setScreen("cabin");
   }
 
   function handleFlightComplete() {
+    localStorage.removeItem(FLIGHT_KEY);
     setActiveFlight(null);
     setScreen("select");
   }
