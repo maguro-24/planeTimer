@@ -38,9 +38,9 @@ class PositionResponse(BaseModel):
 class WeatherResponse(BaseModel):
     is_day: bool
     condition: str
-    temperature: float
-    cloud_cover: int
-    weather_code: int
+    temperature: float | None
+    cloud_cover: int | None
+    weather_code: int | None
     sun_elevation: float
     sun_factor: float
     local_hour: int

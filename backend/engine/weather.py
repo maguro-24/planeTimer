@@ -3,8 +3,15 @@ import math
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from timezonefinder import TimezoneFinder
+import logging
+import time
 
 _tf = TimezoneFinder()
+logger = logging.getLogger(__name__)
+CACHE_SECONDS = 600
+BACKOFF_SECONDS = 300
+_cache = {}  # rounded (lat, lon) -> (fetched_at, current)
+_blocked_until = 0.0
 
 # Open-Meteo WMO weather condition codes mapped to a human-readable condition
 WMO_CONDITIONS = {
@@ -96,47 +103,50 @@ def get_sun_position(lat: float, lon: float) -> dict:
         "is_day": elevation > 0,
     }
 
+def _fetch_current(lat: float, lon: float) -> dict:
+    """Current conditions from Open-Meteo, or {} if unavailable."""
+    global _blocked_until
+    key = (round(lat, 1), round(lon, 1))
+    now = time.time()
+    fetched_at, current = _cache.get(key, (0, {}))
+
+    if now - fetched_at < CACHE_SECONDS or now < _blocked_until:
+        return current
+
+    try:
+        response = httpx.get(
+            "https://api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": lat,
+                "longitude": lon,
+                "current": "temperature_2m,weather_code,cloud_cover",
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+        current = response.json()["current"]
+        if len(_cache) > 500:
+            _cache.clear()
+        _cache[key] = (now, current)
+    except httpx.HTTPError as e:
+        logger.warning("Open-Meteo unavailable: %s", e)
+        if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
+            _blocked_until = now + BACKOFF_SECONDS
+
+    return current
+
 
 def get_weather(lat: float, lon: float) -> dict:
-    """
-    Fetch current weather at a given lat/lon using Open-Meteo.
-    Returns condition string, temperature, cloud cover, and is_day flag.
-    No API key required.
-    """
-    url = "https://api.open-meteo.com/v1/forecast"
-    params = {
-        "latitude": lat,
-        "longitude": lon,
-        "current": [
-            "temperature_2m",
-            "weather_code",
-            "cloud_cover",
-            "is_day",
-        ],
-        "forecast_days": 1,
-    }
-
-    response = httpx.get(url, params=params, timeout=10)
-    response.raise_for_status()
-    data = response.json()
-
-    current = data["current"]
-    wmo_code = current["weather_code"]
-
+    current = _fetch_current(lat, lon)
+    wmo_code = current.get("weather_code")
     local_time = get_local_time(lat, lon)
     sun = get_sun_position(lat, lon)
 
     return {
-        "is_day": sun["is_day"],
+        **sun,
+        **local_time,
         "condition": WMO_CONDITIONS.get(wmo_code, "unknown"),
-        "temperature": current["temperature_2m"],
-        "cloud_cover": current["cloud_cover"],
+        "temperature": current.get("temperature_2m"),
+        "cloud_cover": current.get("cloud_cover"),
         "weather_code": wmo_code,
-        "sun_elevation": sun["sun_elevation"],
-        "sun_factor": sun["sun_factor"],
-        "local_hour": local_time["local_hour"],
-        "local_minute": local_time["local_minute"],
-        "time_of_day": local_time["time_of_day"],
-        "utc_offset_hours": local_time["utc_offset_hours"],
-        "timezone": local_time["timezone"],
     }
