@@ -43,7 +43,7 @@ async function apiFetch<T>(
   });
 
   // Auto-refresh token on 401 and retry once
-  if (res.status === 401 && retry) {
+  if (res.status === 401 && retry && !path.startsWith("/auth/")) {
     const refreshed = await tryRefreshToken();
     if (refreshed) {
       return apiFetch<T>(path, options, false);
