@@ -2,6 +2,8 @@ from fastapi import APIRouter, HTTPException, Depends
 from datetime import datetime, timezone
 import time
 from engine.simulation import get_position, get_phase
+import logging
+logger = logging.getLogger(__name__)
 
 from engine.flight import Flight
 from engine.simulation import get_position, get_phase
@@ -88,6 +90,7 @@ def get_flight_weather(flight_id: int, user_id: str = Depends(get_user_id)):
     try:
         weather = get_weather(lat, lon)
     except Exception:
+        logger.exception("Weather fetch failed at lat=%s lon=%s", lat, lon)
         raise HTTPException(status_code=502, detail="Failed to fetch weather data")
 
     return WeatherResponse(lat=lat, lon=lon, **weather)
